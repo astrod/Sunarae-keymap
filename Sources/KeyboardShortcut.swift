@@ -47,7 +47,7 @@ struct KeyboardShortcut: Codable, Equatable {
             return "이 키는 지원하지 않아요. 기능키 또는 수정키와 다른 키의 조합을 눌러 주세요."
         }
         if (keyCode == 53 && modifiers == 0) || (keyCode == 33 && modifiers == UInt32(controlKey)) {
-            return "Esc와 Ctrl+[는 기존 ABC 전환 기능용이에요. 다른 키를 골라 주세요."
+            return "Esc와 Ctrl+[는 영어 전환에 쓰는 키예요. 다른 키를 골라 주세요."
         }
         // Plain typing keys and Shift-only shortcuts are not reliable global
         // hotkeys. Function keys can be registered without a modifier.

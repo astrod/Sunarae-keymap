@@ -17,7 +17,7 @@ private final class IMKClient: TextClient {
 
 @objc(SunaraeInputController)
 final class InputController: IMKInputController {
-    private let session = InputSession()
+    private let session = InputSession(language: .shared)
     private static weak var active: InputController?
 
     static func commitActiveComposition() { active?.commitComposition(nil) }
@@ -25,9 +25,16 @@ final class InputController: IMKInputController {
     override func menu() -> NSMenu! {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let item = NSMenuItem(title: "Esc / Ctrl+[ 누르면 ABC로 전환",
+        let current = InputLanguageChoice.shared.current
+        let korean = NSMenuItem(title: "한글 입력", action: #selector(selectKorean(_:)), keyEquivalent: "")
+        let english = NSMenuItem(title: "영어 입력", action: #selector(selectEnglish(_:)), keyEquivalent: "")
+        korean.state = current == .korean ? .on : .off
+        english.state = current == .english ? .on : .off
+        menu.addItem(korean)
+        menu.addItem(english)
+        let item = NSMenuItem(title: "Esc / Ctrl+[ 누르면 영어로 전환",
                               action: #selector(toggleEscapeSwitch(_:)), keyEquivalent: "")
-        item.state = InputSettings.shared.switchToABCOnEscape ? .on : .off
+        item.state = InputSettings.shared.switchToEnglishOnEscape ? .on : .off
         menu.addItem(item)
         menu.addItem(.separator())
         let shortcut = ShortcutManager.shared.registeredShortcut?.displayName ?? "사용 안 함"
@@ -42,8 +49,11 @@ final class InputController: IMKInputController {
     }
 
     // IMK routes menu actions to the controller with a command dictionary.
+    @objc func selectKorean(_ sender: Any?) { InputLanguageChoice.shared.select(.korean) }
+    @objc func selectEnglish(_ sender: Any?) { InputLanguageChoice.shared.select(.english) }
+
     @objc func toggleEscapeSwitch(_ sender: Any?) {
-        InputSettings.shared.switchToABCOnEscape.toggle()
+        InputSettings.shared.switchToEnglishOnEscape.toggle()
     }
 
     @objc func showShortcutSettings(_ sender: Any?) {
@@ -59,7 +69,7 @@ final class InputController: IMKInputController {
         guard let client = sender as? IMKTextInput else { return false }
         if event.type == .keyDown {
             return session.input(keyCode: event.keyCode, modifiers: event.modifierFlags,
-                                 client: IMKClient(client), selectABC: InputSource.selectABC)
+                                 characters: event.characters, client: IMKClient(client))
         }
         // Finish before the click moves the caret or changes the input field.
         commitComposition(sender)
@@ -80,7 +90,9 @@ final class InputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
-        commitComposition(sender)
+        if let client = (sender as? IMKTextInput) ?? self.client() {
+            session.endEditing(in: IMKClient(client))
+        }
         if Self.active === self { Self.active = nil }
         super.deactivateServer(sender)
     }

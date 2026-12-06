@@ -13,7 +13,6 @@ final class ShortcutSettingsController: NSWindowController, NSWindowDelegate {
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let record = NSButton(title: "키 입력하기", target: nil, action: nil)
-    private let focusRefresh = NSButton(checkboxWithTitle: "한영 전환 보완", target: nil, action: nil)
     private var candidate: KeyboardShortcut?
     private var mappedCandidate: SwitchKey?
     private var capture: ShortcutCapture?
@@ -22,43 +21,37 @@ final class ShortcutSettingsController: NSWindowController, NSWindowDelegate {
 
     init(manager: ShortcutManager = .shared) {
         self.manager = manager
-        let panel = ShortcutPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 540),
+        let panel = ShortcutPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 414),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "순아래 한영 전환 키"
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         let root = panel.contentView!
-        let title = NSTextField(labelWithString: "한영 전환 키 (ABC ↔ 순아래)")
+        let title = NSTextField(labelWithString: "순아래 한영 전환 키")
         title.font = .boldSystemFont(ofSize: 18)
-        title.frame = NSRect(x: 24, y: 492, width: 500, height: 26)
+        title.frame = NSRect(x: 24, y: 366, width: 500, height: 26)
         root.addSubview(title)
         let help = NSTextField(wrappingLabelWithString:
             "Caps Lock·오른쪽 Option·Command·Control을 단독으로 누르거나,\nF1–F20 또는 Control·Option·Command와 다른 키를 함께 누르세요.\n오른쪽 수정키는 다른 키 없이 눌렀다 놓으면 선택돼요.")
-        help.frame = NSRect(x: 24, y: 420, width: 500, height: 62)
+        help.frame = NSRect(x: 24, y: 294, width: 500, height: 62)
         root.addSubview(help)
         value.font = .monospacedSystemFont(ofSize: 20, weight: .medium)
-        value.frame = NSRect(x: 24, y: 374, width: 325, height: 30)
+        value.frame = NSRect(x: 24, y: 248, width: 325, height: 30)
         root.addSubview(value)
-        record.frame = NSRect(x: 356, y: 373, width: 170, height: 32)
+        record.frame = NSRect(x: 356, y: 247, width: 170, height: 32)
         record.bezelStyle = .rounded
         record.target = self; record.action = #selector(beginRecording)
         root.addSubview(record)
-        detail.frame = NSRect(x: 24, y: 302, width: 500, height: 62)
+        detail.frame = NSRect(x: 24, y: 176, width: 500, height: 62)
         root.addSubview(detail)
         let login = NSButton(title: "로그인 항목 설정…", target: self, action: #selector(openLoginSettings))
         login.bezelStyle = .rounded
-        login.frame = NSRect(x: 24, y: 260, width: 190, height: 32)
+        login.frame = NSRect(x: 24, y: 134, width: 190, height: 32)
         root.addSubview(login)
-        message.frame = NSRect(x: 24, y: 188, width: 500, height: 62)
+        message.frame = NSRect(x: 24, y: 62, width: 500, height: 62)
         message.font = .systemFont(ofSize: 12)
         root.addSubview(message)
-        focusRefresh.frame = NSRect(x: 24, y: 136, width: 500, height: 26)
-        root.addSubview(focusRefresh)
-        let focusHelp = NSTextField(wrappingLabelWithString:
-            "한글 전환 때 순아래 앱을 잠깐 활성화한 뒤 원래 앱으로 돌아와요.\n영어 전환에는 이 처리를 시작하지 않아요.")
-        focusHelp.frame = NSRect(x: 24, y: 78, width: 500, height: 50)
-        root.addSubview(focusHelp)
         for (label, x, action) in [("사용 안 함", 24.0, #selector(disable)),
                                     ("취소", 346.0, #selector(cancel)), ("적용", 438.0, #selector(apply))] {
             let button = NSButton(title: label, target: self, action: action)
@@ -72,11 +65,9 @@ final class ShortcutSettingsController: NSWindowController, NSWindowDelegate {
 
     func show() {
         guard let window else { return }
-        InputSourceFocusRefresh.shared.prepareForUserActivation()
         if window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         candidate = manager.savedShortcut
         mappedCandidate = manager.mappedKey
-        focusRefresh.state = manager.focusRefreshEnabled ? .on : .off
         updateChoice()
         message.stringValue = manager.errorMessage ?? (manager.loginNeedsApproval
             ? "현재 매핑은 사용할 수 있어요. 재부팅 뒤에도 쓰려면 ‘로그인 항목 설정’에서 순아래 실행을 허용해 주세요."
@@ -147,8 +138,7 @@ final class ShortcutSettingsController: NSWindowController, NSWindowDelegate {
 
     @objc private func apply() {
         guard endRecording() == nil else { return }
-        if let error = manager.apply(candidate, mappedKey: mappedCandidate,
-                                     focusRefreshEnabled: focusRefresh.state == .on) { message.stringValue = error; return }
+        if let error = manager.apply(candidate, mappedKey: mappedCandidate) { message.stringValue = error; return }
         if manager.loginNeedsApproval {
             message.stringValue = "현재 매핑은 사용할 수 있어요. 재부팅 뒤에도 쓰려면 ‘로그인 항목 설정’에서 순아래 실행을 허용해 주세요."
             return

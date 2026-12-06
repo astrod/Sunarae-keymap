@@ -16,15 +16,11 @@ private final class FakeHotKey: HotKeyRegistering {
         _ = NSApplication.shared
         runSwitchKeyChecks()
         runShortcutCaptureChecks()
-        runFocusRefreshChecks()
         let suite = "SunaraeTests.Shortcuts.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = InputSettings(defaults: defaults)
         precondition(settings.toggleShortcut == nil)
-        precondition(settings.refreshFocusOnInputSwitch)
-        settings.refreshFocusOnInputSwitch = false
-        precondition(!InputSettings(defaults: UserDefaults(suiteName: suite)!).refreshFocusOnInputSwitch)
         let f19 = KeyboardShortcut(keyCode: 80, modifiers: 0)
         let chord = KeyboardShortcut(keyCode: 49, modifiers: UInt32(controlKey | optionKey))
         precondition(f19.validationError == nil && f19.displayName == "F19")
@@ -44,9 +40,8 @@ private final class FakeHotKey: HotKeyRegistering {
 
         let registration = FakeHotKey()
         var toggles = 0
-        var focusChanges = 0
         let manager = ShortcutManager(settings: settings, registration: registration,
-            focusRefreshChanged: { focusChanges += 1 }, toggle: { toggles += 1; return true })
+            toggle: { toggles += 1; return true })
         manager.restore()
         precondition(registration.shortcut == nil)
         precondition(manager.apply(f19) == nil)
@@ -54,20 +49,15 @@ private final class FakeHotKey: HotKeyRegistering {
         precondition(InputSettings(defaults: UserDefaults(suiteName: suite)!).toggleShortcut == f19)
         registration.onPress?()
         precondition(toggles == 1)
-        precondition(manager.apply(f19, focusRefreshEnabled: true) == nil)
-        precondition(manager.focusRefreshEnabled && focusChanges == 1)
-        precondition(InputSettings(defaults: UserDefaults(suiteName: suite)!).refreshFocusOnInputSwitch)
         registration.status = OSStatus(eventHotKeyExistsErr)
-        precondition(manager.apply(chord, focusRefreshEnabled: false) != nil)
+        precondition(manager.apply(chord) != nil)
         precondition(settings.toggleShortcut == f19 && registration.shortcut == f19)
-        precondition(manager.focusRefreshEnabled && focusChanges == 1)
         registration.status = noErr
         precondition(manager.suspend() == nil)
         precondition(registration.shortcut == nil && settings.toggleShortcut == f19)
         manager.restore() // Closing without Apply restores the previous choice.
         precondition(registration.shortcut == f19)
-        precondition(manager.apply(chord, focusRefreshEnabled: false) == nil && settings.toggleShortcut == chord)
-        precondition(!manager.focusRefreshEnabled && focusChanges == 2)
+        precondition(manager.apply(chord) == nil && settings.toggleShortcut == chord)
         registration.status = OSStatus(paramErr)
         precondition(manager.apply(nil) != nil && settings.toggleShortcut == chord)
         registration.status = noErr
@@ -84,9 +74,29 @@ private final class FakeHotKey: HotKeyRegistering {
         precondition(!presses.receive(down: true)) // Holding cannot toggle repeatedly.
         precondition(!presses.receive(down: false))
         precondition(presses.receive(down: true))
-        precondition(InputSource.destination(from: InputSource.sunaraeID) == InputSource.abcID)
-        precondition(InputSource.destination(from: InputSource.abcID) == InputSource.sunaraeID)
-        precondition(InputSource.destination(from: "com.apple.inputmethod.Korean.2SetKorean") == InputSource.sunaraeID)
+        let language = InputLanguageChoice()
+        var selections = 0
+        var secure = false
+        var selectable = true
+        func press(in source: String?) -> Bool {
+            InputSource.handleShortcut(from: source, language: language, secureInput: { secure }) {
+                selections += 1
+                precondition(language.current == .korean)
+                return selectable
+            }
+        }
+        precondition(press(in: InputSource.sunaraeID) && language.current == .english)
+        precondition(press(in: InputSource.sunaraeID) && language.current == .korean)
+        precondition(selections == 0)
+        language.select(.english)
+        secure = true
+        precondition(press(in: InputSource.abcID) && language.current == .english && selections == 0)
+        secure = false
+        selectable = false
+        precondition(!press(in: InputSource.abcID) && language.current == .english && selections == 1)
+        selectable = true
+        precondition(press(in: "another.ime") && language.current == .korean && selections == 2)
+        precondition(!press(in: nil) && selections == 2)
         print("Shortcut validation, persistence, conflicts, repeat and toggle checks passed")
     }
 }

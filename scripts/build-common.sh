@@ -8,10 +8,10 @@ target_arch="$(uname -m)"
 swift_target="$target_arch-apple-macosx$minimum_macos"
 library="$build_dir/libhangul.a"
 core_sources=(Sources/Composer.swift Sources/KeyMap.swift Sources/KeyboardShortcut.swift Sources/ShortcutCapture.swift Sources/InputSettings.swift Sources/TextClient.swift
-              Sources/InputSession.swift)
-app_sources=(Sources/InputSource.swift Sources/InputSourceFocusRefresh.swift Sources/GlobalHotKey.swift Sources/SwitchKeyMapping.swift Sources/KeyboardConnectionObserver.swift Sources/ShortcutManager.swift
+              Sources/InputLanguage.swift Sources/InputSession.swift)
+app_sources=(Sources/InputSource.swift Sources/GlobalHotKey.swift Sources/SwitchKeyMapping.swift Sources/KeyboardConnectionObserver.swift Sources/ShortcutManager.swift
              Sources/ShortcutSettingsController.swift Sources/InputController.swift)
-check_sources=(Tests/TestSupport.swift Tests/SessionChecks.swift Tests/EscapeChecks.swift Tests/SunaraeChecks.swift
+check_sources=(Tests/TestSupport.swift Tests/SessionChecks.swift Tests/EscapeChecks.swift Tests/LanguageChecks.swift Tests/SunaraeChecks.swift
                Tests/EditingChecks.swift Tests/CompatibilityChecks.swift Tests/ReentrancyChecks.swift Tests/main.swift)
 swift_flags=(-swift-version 5 -target "$swift_target" -I vendor/libhangul "$library")
 

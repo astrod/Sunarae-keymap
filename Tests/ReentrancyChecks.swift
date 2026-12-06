@@ -36,6 +36,10 @@ func runReentrancyChecks() {
         first.beforeMark = { type("frul", session: session, client: second) }
         type("j", session: session, client: first)
         expect(first.view.string, "서", "nested client switch preserves first text")
+        expect(String(first.view.hasMarkedText()), "false", "handoff closes the original field's mark")
+        expect(String(first.insertCount), "1", "handoff commits to the original field once")
+        session.endEditing(in: first)
+        expect(String(first.insertCount), "1", "late blur cannot commit the first field twice")
         expect(second.view.string, "ㄹ계", "queued keys retain their own client")
     }
     for point in ["markedRange", "mark", "insert"] {

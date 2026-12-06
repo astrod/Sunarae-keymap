@@ -4,30 +4,37 @@ import AppKit
 /// the app: this session never reads or replaces a document range.
 final class InputSession {
     private let composer = Composer()
-    private var clientID: ObjectIdentifier?
+    private var composingClient: TextClient?
     private var markedRangeReported = false
     private var processing = false
-    private var switchingInputSource = false
-    private struct PendingKey {
-        let code: UInt16
-        let modifiers: NSEvent.ModifierFlags
-        let client: TextClient
+    private enum Pending {
+        case koreanKey(UInt16, NSEvent.ModifierFlags, TextClient)
+        case englishText(String, TextClient)
+        case finishCurrent(ObjectIdentifier?)
+        case finishClient(TextClient)
     }
-    private var pendingKeys: [PendingKey] = []
+    private var pending: ArraySlice<Pending> = []
+    private var activeTextField: ObjectIdentifier?
+    private var rawEventFields: Set<ObjectIdentifier> = []
     private let settings: InputSettings
+    let language: InputLanguageChoice
 
-    init(settings: InputSettings = .shared) { self.settings = settings }
+    init(settings: InputSettings = .shared, language: InputLanguageChoice = InputLanguageChoice()) {
+        self.settings = settings
+        self.language = language
+        language.register(self)
+    }
 
     var markedText: String { composer.preedit }
 
     private func reset() {
         composer.reset()
-        clientID = nil
+        composingClient = nil
         markedRangeReported = false
     }
 
     private func validateComposition(in client: TextClient) {
-        if clientID != client.identity || (markedRangeReported && !client.hasMarkedText) {
+        if composingClient?.identity != client.identity || (markedRangeReported && !client.hasMarkedText) {
             // The client changed or the app ended/cancelled its marked text.
             // Do not recreate the old syllable in a new input field.
             reset()
@@ -36,7 +43,7 @@ final class InputSession {
 
     private func update(committed: String = "", in client: TextClient) {
         let preedit = composer.preedit
-        clientID = client.identity
+        composingClient = client
         if !committed.isEmpty { client.insert(committed) }
         // An empty mark removes the final jamo during Backspace. It addresses
         // the existing marked text, never an explicit document range.
@@ -45,14 +52,18 @@ final class InputSession {
         ])
         client.mark(value)
         markedRangeReported = !preedit.isEmpty && client.hasMarkedText
-        if preedit.isEmpty { clientID = nil }
+        if preedit.isEmpty { composingClient = nil }
     }
 
-    private func finish(to client: TextClient) {
-        validateComposition(in: client)
+    private func finish(to client: TextClient, requireMarkedRange: Bool = false) {
+        guard composingClient?.identity == client.identity else { return }
+        if (requireMarkedRange || markedRangeReported) && !client.hasMarkedText {
+            reset()
+            return
+        }
         let text = composer.flush()
-        reset()
         if !text.isEmpty { client.insert(text) }
+        reset()
     }
 
     func commit(to client: TextClient) {
@@ -62,53 +73,108 @@ final class InputSession {
         finish(to: client)
     }
 
-    private func canQueue(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard !switchingInputSource,
-              modifiers.intersection([.command, .control, .option]).isEmpty else { return false }
-        let letter = KeyMap.ascii(keyCode: keyCode, shifted: modifiers.contains(.shift))?.isASCIIHangulKey == true
-        let space = keyCode == 49 && modifiers.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty
-        return letter || space
+    // A deactivation or explicit switch can arrive inside setMarkedText.
+    // Finish after any Korean keys already accepted by this session.
+    func endEditing(in client: TextClient) {
+        if processing {
+            rawEventFields.insert(client.identity)
+            pending.append(.finishClient(client))
+        } else {
+            commit(to: client)
+        }
+    }
+
+    func queueLanguageChange(currentField: ObjectIdentifier?) {
+        rawEventFields.removeAll(keepingCapacity: true)
+        if processing || composingClient != nil { pending.append(.finishCurrent(currentField)) }
+    }
+
+    func drainIfIdle() {
+        guard !pending.isEmpty, !processing else { return }
+        processing = true
+        finishProcessing()
     }
 
     private func finishProcessing() {
-        // A synchronous IMK call can reenter this session. Keep later Hangul
-        // and Space keys in order until the current call returns. No timers.
-        var index = 0
-        while index < pendingKeys.count {
-            let key = pendingKeys[index]
-            index += 1
-            let handled = processKey(keyCode: key.code, modifiers: key.modifiers,
-                                     client: key.client, selectABC: { false })
-            // This Space was already consumed by the nested input call.
-            if !handled, key.code == 49 { key.client.insert(" ") }
+        activeTextField = nil
+        while let work = pending.popFirst() {
+            switch work {
+            case let .koreanKey(code, flags, client):
+                activeTextField = client.identity
+                let handled = processKoreanKey(keyCode: code, modifiers: flags, client: client)
+                if !handled, code == 49 { client.insert(" ") }
+            case let .englishText(text, client):
+                activeTextField = client.identity
+                client.insert(text)
+            case let .finishCurrent(currentField):
+                if let client = composingClient {
+                    let fieldChanged = currentField != nil && currentField != client.identity
+                    finish(to: client, requireMarkedRange: fieldChanged)
+                }
+            case let .finishClient(client):
+                finish(to: client)
+            }
+            activeTextField = nil
         }
-        pendingKeys.removeAll(keepingCapacity: true)
+        pending.removeAll(keepingCapacity: true)
+        rawEventFields.removeAll(keepingCapacity: true)
         processing = false
     }
 
+    private func hasPendingText(in field: ObjectIdentifier) -> Bool {
+        if composingClient?.identity == field || activeTextField == field { return true }
+        return pending.contains { work in
+            switch work {
+            case let .koreanKey(_, _, client), let .englishText(_, client):
+                return client.identity == field
+            case .finishCurrent, .finishClient:
+                return false
+            }
+        }
+    }
+
     func input(keyCode: UInt16, modifiers: NSEvent.ModifierFlags,
-               client: TextClient, selectABC: () -> Bool = { false }) -> Bool {
+               characters: @autoclosure () -> String? = nil, client: TextClient) -> Bool {
+        drainIfIdle()
+        if KeyMap.isEscapeShortcut(keyCode: keyCode, modifiers: modifiers),
+           language.current == .english || settings.switchToEnglishOnEscape {
+            language.select(.english, from: (self, client.identity))
+            return false
+        }
+        if language.current == .english {
+            let field = client.identity
+            guard processing, language.ordersEnglishText, !rawEventFields.contains(field),
+                  hasPendingText(in: field) else { return false }
+            // Only hold printable text behind an unfinished write to this field.
+            // Give the editor its original command/dead key and all keys after it.
+            guard modifiers.intersection(.deviceIndependentFlagsMask).subtracting([.shift, .capsLock]).isEmpty,
+                  let text = characters(), text.utf8.count == 1,
+                  let byte = text.utf8.first, (32...126).contains(byte) else {
+                rawEventFields.insert(field)
+                return false
+            }
+            pending.append(.englishText(text, client))
+            return true
+        }
+        let plainKey = modifiers.intersection([.command, .control, .option]).isEmpty
+        let letter = plainKey && KeyMap.ascii(keyCode: keyCode, shifted: modifiers.contains(.shift))?.isASCIIHangulKey == true
         if processing {
-            guard canQueue(keyCode: keyCode, modifiers: modifiers) else { return false }
-            pendingKeys.append(PendingKey(code: keyCode, modifiers: modifiers, client: client))
+            let space = keyCode == 49 && modifiers.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty
+            guard letter || space else { return false }
+            pending.append(.koreanKey(keyCode, modifiers, client))
             return true
         }
         processing = true
-        switchingInputSource = KeyMap.isEscapeShortcut(keyCode: keyCode, modifiers: modifiers)
-            && settings.switchToABCOnEscape
-        defer {
-            switchingInputSource = false
-            finishProcessing()
-        }
-        return processKey(keyCode: keyCode, modifiers: modifiers, client: client, selectABC: selectABC)
+        if letter { activeTextField = client.identity }
+        defer { finishProcessing() }
+        return processKoreanKey(keyCode: keyCode, modifiers: modifiers, client: client)
     }
 
-    private func processKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags,
-                            client: TextClient, selectABC: () -> Bool) -> Bool {
-        if KeyMap.isEscapeShortcut(keyCode: keyCode, modifiers: modifiers), settings.switchToABCOnEscape {
-            finish(to: client)
-            _ = selectABC()
-            return false
+    private func processKoreanKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, client: TextClient) -> Bool {
+        if let previous = composingClient, previous.identity != client.identity {
+            // An old field may already have committed or cancelled its own mark.
+            // Only write back when that field still reports a live mark.
+            finish(to: previous, requireMarkedRange: true)
         }
         if !modifiers.intersection([.command, .control, .option]).isEmpty {
             finish(to: client)

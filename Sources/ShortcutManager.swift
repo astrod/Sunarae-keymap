@@ -2,34 +2,32 @@ import AppKit
 import Carbon
 
 final class ShortcutManager {
-    static let shared = ShortcutManager(settings: .shared, registration: GlobalHotKey(), mapping: SwitchKeyConfiguration.live(),
-    focusRefreshChanged: { InputSourceFocusRefresh.shared.cancel() }, toggle: {
-        InputSource.toggle(beforeLeavingSunarae: InputController.commitActiveComposition)
-    })
+    static let shared = ShortcutManager(settings: .shared, registration: GlobalHotKey(),
+                                        mapping: SwitchKeyConfiguration.live()) {
+        InputSource.handleShortcut(from: InputSource.currentIdentifier(), language: .shared,
+                                   secureInput: { IsSecureEventInputEnabled() },
+                                   selectSunarae: InputSource.selectSunarae)
+    }
     private let settings: InputSettings
     private let registration: HotKeyRegistering
     private let mapping: SwitchKeyConfiguring?
     private var suspendedForRecording = false
     var recordingIsSuspended: Bool { suspendedForRecording }
-    private let focusRefreshChanged: () -> Void
     private(set) var errorMessage: String?
     var registeredShortcut: KeyboardShortcut? { registration.shortcut }
     var savedShortcut: KeyboardShortcut? { settings.toggleShortcut }
     var mappedKey: SwitchKey? { settings.mappedSwitchKey }
-    var focusRefreshEnabled: Bool { settings.refreshFocusOnInputSwitch }
     var loginNeedsApproval: Bool { mappedKey != nil && mapping?.loginNeedsApproval == true }
 
     init(settings: InputSettings, registration: HotKeyRegistering, mapping: SwitchKeyConfiguring? = nil,
-         focusRefreshChanged: @escaping () -> Void = {},
          toggle: @escaping () -> Bool) {
         self.settings = settings
         self.registration = registration
         self.mapping = mapping
-        self.focusRefreshChanged = focusRefreshChanged
         registration.onPress = { [weak self] in
             if toggle() { self?.errorMessage = nil }
             else {
-                self?.errorMessage = "전환하지 못했어요. 입력 소스에 ABC와 두벌식 순아래가 있는지 확인해 주세요."
+                self?.errorMessage = "전환하지 못했어요. 입력 소스에 두벌식 순아래가 있는지 확인해 주세요."
                 NSSound.beep()
             }
         }
@@ -73,8 +71,7 @@ final class ShortcutManager {
         return nil
     }
 
-    @discardableResult func apply(_ shortcut: KeyboardShortcut?, mappedKey key: SwitchKey? = nil,
-                                 focusRefreshEnabled: Bool? = nil) -> String? {
+    @discardableResult func apply(_ shortcut: KeyboardShortcut?, mappedKey key: SwitchKey? = nil) -> String? {
         if suspendedForRecording {
             restore()
             if let errorMessage { return errorMessage }
@@ -96,10 +93,6 @@ final class ShortcutManager {
         settings.switchKeyOwnsLoginItem = key != nil && ownsLogin
         settings.toggleShortcut = target
         settings.mappedSwitchKey = key
-        if let focusRefreshEnabled, settings.refreshFocusOnInputSwitch != focusRefreshEnabled {
-            settings.refreshFocusOnInputSwitch = focusRefreshEnabled
-            focusRefreshChanged()
-        }
         errorMessage = nil
         return nil
     }

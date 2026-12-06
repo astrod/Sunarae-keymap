@@ -5,10 +5,6 @@ enum InputSource {
     static let abcID = "com.apple.keylayout.ABC"
     static let sunaraeID = "local.inputmethod.Sunarae"
 
-    static func destination(from identifier: String) -> String {
-        identifier == sunaraeID ? abcID : sunaraeID
-    }
-
     static func currentIdentifier() -> String? {
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(current, kTISPropertyInputSourceID) else { return nil }
@@ -16,35 +12,29 @@ enum InputSource {
         return identifier.isEmpty ? nil : identifier
     }
 
-    static func toggle(beforeLeavingSunarae: () -> Void) -> Bool {
-        guard let identifier = currentIdentifier() else { return false }
-        return select(destination(from: identifier), beforeSelection: {
-            if identifier == sunaraeID { beforeLeavingSunarae() }
-        })
-    }
-
-    static func selectABC() -> Bool {
-        select(abcID)
-    }
-
-    private static func select(_ identifier: String, beforeSelection: () -> Void = {}) -> Bool {
-        // Never enable a layout or change the input-source list on Escape.
-        let filter = [kTISPropertyInputSourceID as String: identifier] as CFDictionary
-        guard let result = TISCreateInputSourceList(filter, false),
-              let sources = result.takeRetainedValue() as? [TISInputSource],
-              let source = sources.first else {
-            NSLog("Sunarae: requested input source is not enabled.")
+    // Only an explicit hotkey from another source asks macOS to select Sunarae.
+    static func handleShortcut(from identifier: String?, language: InputLanguageChoice,
+                               secureInput: () -> Bool, selectSunarae: () -> Bool) -> Bool {
+        guard let identifier else { return false }
+        if identifier == sunaraeID {
+            language.toggle()
+            return true
+        }
+        guard !secureInput() else { return true }
+        let previous = language.current
+        language.select(.korean)
+        guard selectSunarae() else {
+            language.select(previous)
             return false
         }
-        // Requires the narrowly scoped com.apple.tsm.portname sandbox exception
-        // to notify the focused editor, not just change the menu-bar source.
-        beforeSelection()
-        let status = TISSelectInputSource(source)
-        if status != noErr {
-            NSLog("Sunarae: could not select input source (status %d).", status)
-        } else {
-            InputSourceFocusRefresh.shared.selected(identifier)
-        }
-        return status == noErr
+        return true
+    }
+
+    static func selectSunarae() -> Bool {
+        let filter = [kTISPropertyInputSourceID as String: sunaraeID] as CFDictionary
+        guard let result = TISCreateInputSourceList(filter, false),
+              let sources = result.takeRetainedValue() as? [TISInputSource],
+              let source = sources.first else { return false }
+        return TISSelectInputSource(source) == noErr
     }
 }

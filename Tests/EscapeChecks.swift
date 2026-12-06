@@ -5,78 +5,61 @@ func runEscapeChecks() {
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = InputSettings(defaults: defaults)
-    expect(String(settings.switchToABCOnEscape), "false", "Escape switching defaults to off")
-    settings.switchToABCOnEscape = true
-    let restored = InputSettings(defaults: UserDefaults(suiteName: suite)!)
-    expect(String(restored.switchToABCOnEscape), "true", "Escape preference persists")
-    restored.switchToABCOnEscape = false
-    expect(String(settings.switchToABCOnEscape), "false", "Escape preference updates across instances")
+    expect(String(settings.switchToEnglishOnEscape), "false", "Escape defaults to off")
+    defaults.set(true, forKey: "switchToABCOnEscape")
+    expect(String(settings.switchToEnglishOnEscape), "true", "existing Escape preference survives upgrade")
 
     for enabled in [false, true] {
-        settings.switchToABCOnEscape = enabled
-        for succeeds in [false, true] {
-            for (name, code, flags) in [("Escape", UInt16(53), NSEvent.ModifierFlags()),
-                                        ("Control-[", UInt16(33), .control)] {
-                let client = ViewClient(), session = InputSession(settings: settings)
-                type("rkk", session: session, client: client)
-                var switches = 0
-                let selectABC = { () -> Bool in
-                    switches += 1
-                    expect(client.view.string, "까", "text is final before switching")
-                    expect(String(client.view.hasMarkedText()), "false", "no marked text before switching")
-                    expect(session.markedText, "", "local state ends before switching")
-                    session.commit(to: client) // TIS may synchronously reenter IMK.
-                    expect(String(session.input(keyCode: 15, modifiers: [], client: client)),
-                           "false", "nested key is not processed twice")
-                    return succeeds
-                }
-                let writes = client.insertCount
-                let label = "\(name) enabled=\(enabled) succeeds=\(succeeds)"
-                expect(String(session.input(keyCode: code, modifiers: flags, client: client, selectABC: selectABC)),
-                       "false", "original key reaches editor \(label)")
-                expect(String(switches), enabled ? "1" : "0", "switch count \(label)")
-                expect(client.view.string, "까", "last syllable preserved \(label)")
-                expect(String(client.view.hasMarkedText()), "false", "composition ended \(label)")
-                expect(String(client.insertCount - writes), "1", "no duplicate commit \(label)")
-                // A reused session must not need an activation callback or
-                // a current-source query to accept Korean input again.
-                type("sk", session: session, client: client)
-                expect(client.view.string, "까나", "Korean resumes in the same session \(label)")
-            }
+        settings.switchToEnglishOnEscape = enabled
+        for (code, flags) in [(UInt16(53), NSEvent.ModifierFlags()), (UInt16(33), .control)] {
+            let client = ViewClient(), session = InputSession(settings: settings)
+            type("rkk", session: session, client: client)
+            let writes = client.insertCount
+            expect(String(session.input(keyCode: code, modifiers: flags, client: client)), "false", "editor receives original exit key")
+            session.commit(to: client)
+            expect(String(client.insertCount - writes), "1", "exit and late commit finish once")
+            expect(String(client.view.hasMarkedText()), "false", "exit ends marked text")
+            type("sk", session: session, client: client)
+            expect(client.view.string, enabled ? "까sk" : "까나", "next keys use selected language")
         }
     }
 
-    settings.switchToABCOnEscape = true
-    let modifierBits: [NSEvent.ModifierFlags] = [.shift, .control, .option, .command, .capsLock]
+    settings.switchToEnglishOnEscape = true
+    for (exitKey, flags) in [(UInt16(53), NSEvent.ModifierFlags()), (UInt16(33), .control)] {
+        let session = InputSession(settings: settings), field = ViewClient()
+        var editorKeys: [UInt16] = []
+        type("r", session: session, client: field)
+        field.beforeMark = {
+            if !session.input(keyCode: exitKey, modifiers: flags, client: field) { editorKeys.append(exitKey) }
+            if !session.input(keyCode: 7, modifiers: [], characters: "x", client: field) { editorKeys.append(7) }
+        }
+        type("k", session: session, client: field)
+        expect(String(describing: editorKeys), String(describing: [exitKey, 7]), "editor receives the exit then its x command once")
+        expect(field.view.string, "가", "command x does not become inserted text")
+    }
+
+    do {
+        let choice = InputLanguageChoice()
+        let a = InputSession(settings: settings, language: choice), b = InputSession(settings: settings, language: choice)
+        let first = ViewClient(), second = ViewClient()
+        first.beforeMark = {
+            expect(String(b.input(keyCode: 53, modifiers: [], client: second)), "false", "Esc reaches the other editor")
+            expect(String(a.input(keyCode: 7, modifiers: [], characters: "x", client: first)), "false",
+                   "Esc in another session also preserves original English commands")
+        }
+        type("r", session: a, client: first)
+        expect(first.view.string, "ㄱ", "a shared Escape switch finishes only pending Korean")
+    }
+
+    let bits: [NSEvent.ModifierFlags] = [.shift, .control, .option, .command, .capsLock]
     for code: UInt16 in [53, 33] {
         for mask in 0..<32 {
             var flags: NSEvent.ModifierFlags = []
-            for (bit, flag) in modifierBits.enumerated() where mask & (1 << bit) != 0 {
-                flags.insert(flag)
-            }
+            for (bit, flag) in bits.enumerated() where mask & (1 << bit) != 0 { flags.insert(flag) }
             let expected = (code == 53 && mask & 15 == 0) || (code == 33 && mask & 15 == 2)
-            var switches = 0
             let session = InputSession(settings: settings)
-            expect(String(session.input(keyCode: code, modifiers: flags, client: ViewClient(),
-                selectABC: { switches += 1; return true })), "false", "shortcut reaches editor \(code) \(mask)")
-            expect(String(switches), expected ? "1" : "0", "only exact exit shortcuts switch \(code) \(mask)")
+            expect(String(session.input(keyCode: code, modifiers: flags, client: ViewClient())), "false", "app receives shortcut")
+            expect(String(session.language.current == .english), String(expected), "exact exit shortcut \(code) \(mask)")
         }
-    }
-    for code: UInt16 in [15, 36, 49, 51, 79, 123] {
-        var switches = 0
-        let session = InputSession(settings: settings)
-        _ = session.input(keyCode: code, modifiers: [], client: ViewClient(), selectABC: { switches += 1; return true })
-        expect(String(switches), "0", "unrelated key never switches \(code)")
-    }
-    do {
-        let session = InputSession(settings: settings), client = ViewClient()
-        var switches = 0
-        for enabled in [false, true, false, true, false] {
-            settings.switchToABCOnEscape = enabled
-            type("rkk", session: session, client: client)
-            _ = session.input(keyCode: 53, modifiers: [], client: client, selectABC: { switches += 1; return true })
-        }
-        expect(String(switches), "2", "existing session respects setting changes")
-        expect(client.view.string, "까까까까까", "toggling after a switch cannot leave an English mode")
     }
 }

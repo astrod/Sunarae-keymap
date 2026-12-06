@@ -55,9 +55,9 @@ func type(_ keys: String, session: InputSession, client: TextClient) {
         let position: Character = key == "<" ? "," : key == ":" ? ";" : lower
         if let (code, _) = KeyMap.positions.first(where: { $0.value == position }) {
             let flags: NSEvent.ModifierFlags = key == position ? [] : .shift
-            if !session.input(keyCode: code, modifiers: flags, client: client) { client.insert(String(key)) }
+            if !session.input(keyCode: code, modifiers: flags, characters: String(key), client: client) { client.insert(String(key)) }
         } else {
-            if !session.input(keyCode: key == " " ? 49 : 36, modifiers: [], client: client) {
+            if !session.input(keyCode: key == " " ? 49 : 36, modifiers: [], characters: String(key), client: client) {
                 client.insert(String(key))
             }
         }

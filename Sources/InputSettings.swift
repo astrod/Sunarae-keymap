@@ -9,16 +9,9 @@ final class InputSettings {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     // Missing preferences default to false, preserving the existing behavior.
-    var switchToABCOnEscape: Bool {
+    var switchToEnglishOnEscape: Bool {
         get { defaults.bool(forKey: escapeKey) }
         set { defaults.set(newValue, forKey: escapeKey) }
-    }
-
-    // Enabled for both new installs and upgrades without an explicit choice.
-    // A saved false must keep the feature off across restarts.
-    var refreshFocusOnInputSwitch: Bool {
-        get { defaults.object(forKey: "refreshFocusOnInputSwitch") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "refreshFocusOnInputSwitch") }
     }
 
     var toggleShortcut: KeyboardShortcut? {
